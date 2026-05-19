@@ -1,0 +1,20 @@
+node_modules/
+.DS_Store
+*.log
+
+# Secrets — never commit. Keys live in ~/.config/llm-review/ (outside this repo).
+.env
+.env.*
+!.env.example
+*.env
+secrets*
+*.key
+*.pem
+.config/
+llm-review.env
+
+# Local dev guidance, not part of the published plugin
+CLAUDE.md
+
+# local dev tooling, not part of the plugin
+.claude/

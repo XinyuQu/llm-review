@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "llm-review",
+  "owner": { "name": "Xinyu Qu" },
+  "metadata": {
+    "description": "Vendor-neutral adversarial code review across multiple LLM providers."
+  },
+  "plugins": [
+    {
+      "name": "llm-review",
+      "source": "./",
+      "description": "Adversarial code review from Claude, Cursor, DeepSeek, Gemini, Kimi, and MiniMax — one panel command plus per-model commands."
+    }
+  ]
+}

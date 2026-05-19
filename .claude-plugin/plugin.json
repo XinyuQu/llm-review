@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "llm-review",
+  "displayName": "LLM Review",
+  "version": "0.1.0",
+  "description": "Vendor-neutral adversarial code review from Claude, Cursor, DeepSeek, Gemini, Kimi, and MiniMax — via API key or each tool's own CLI subscription. The codex-plugin-cc experience for every model.",
+  "author": { "name": "Xinyu Qu" },
+  "homepage": "https://github.com/XinyuQu/llm-review",
+  "repository": "https://github.com/XinyuQu/llm-review",
+  "license": "Apache-2.0",
+  "keywords": [
+    "code-review",
+    "adversarial-review",
+    "claude",
+    "cursor",
+    "deepseek",
+    "gemini",
+    "kimi",
+    "minimax",
+    "multi-llm"
+  ],
+  "userConfig": {
+    "kimi_api_key": {
+      "type": "string",
+      "title": "Kimi (Moonshot) API key",
+      "description": "API key from platform.moonshot.ai. Leave blank to skip this provider.",
+      "sensitive": true
+    },
+    "deepseek_api_key": {
+      "type": "string",
+      "title": "DeepSeek API key",
+      "description": "API key from platform.deepseek.com. Leave blank to skip this provider.",
+      "sensitive": true
+    },
+    "minimax_api_key": {
+      "type": "string",
+      "title": "MiniMax API key",
+      "description": "API key from platform.minimax.io. Leave blank to skip this provider.",
+      "sensitive": true
+    },
+    "gemini_api_key": {
+      "type": "string",
+      "title": "Gemini API key",
+      "description": "API key from aistudio.google.com/apikey. Leave blank to skip this provider.",
+      "sensitive": true
+    },
+    "anthropic_api_key": {
+      "type": "string",
+      "title": "Anthropic API key (Claude reviewer)",
+      "description": "API key from console.anthropic.com. Separate from a Claude Code OAuth login. Leave blank to skip.",
+      "sensitive": true
+    }
+  }
+}
