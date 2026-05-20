@@ -1,0 +1,29 @@
+{
+  "name": "llm-review",
+  "version": "1.0.0",
+  "description": "Vendor-neutral adversarial code review from Claude, Cursor, DeepSeek, Gemini, Kimi, and MiniMax — via API key or each tool's own CLI subscription.",
+  "author": { "name": "Xinyu Qu" },
+  "homepage": "https://github.com/XinyuQu/llm-review",
+  "repository": "https://github.com/XinyuQu/llm-review",
+  "license": "Apache-2.0",
+  "keywords": [
+    "code-review",
+    "adversarial-review",
+    "claude",
+    "cursor",
+    "deepseek",
+    "gemini",
+    "kimi",
+    "minimax",
+    "multi-llm"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "LLM Review",
+    "shortDescription": "Multi-LLM adversarial code review (Claude, Cursor, DeepSeek, Gemini, Kimi, MiniMax)",
+    "developerName": "Xinyu Qu",
+    "category": "Coding",
+    "capabilities": ["Read"],
+    "websiteURL": "https://github.com/XinyuQu/llm-review"
+  }
+}

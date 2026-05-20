@@ -2,7 +2,7 @@
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "llm-review",
   "displayName": "LLM Review",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Vendor-neutral adversarial code review from Claude, Cursor, DeepSeek, Gemini, Kimi, and MiniMax — via API key or each tool's own CLI subscription. The codex-plugin-cc experience for every model.",
   "author": { "name": "Xinyu Qu" },
   "homepage": "https://github.com/XinyuQu/llm-review",

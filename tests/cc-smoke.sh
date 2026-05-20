@@ -44,11 +44,17 @@ printf '%-14s %-9s %s\n' PROVIDER RESULT DETAIL
 printf '%s\n' "--------------------------------------------------------------"
 rc=0
 for cmd in "${CMDS[@]}"; do
+  # --wait forces foreground execution and skips the "wait or background?"
+  # AskUserQuestion that the per-provider commands ask for non-tiny diffs;
+  # in headless `claude -p` mode that prompt auto-dismisses and aborts.
   out="$(claude --plugin-dir "$PLUGIN_ROOT" --permission-mode bypassPermissions \
-              --no-session-persistence -p "/llm-review:$cmd" 2>&1)"
+              --no-session-persistence -p "/llm-review:$cmd --wait" 2>&1)"
   # PASS requires evidence the planted subtraction bug was actually found,
   # not just the function name "add" (which appears regardless).
-  if grep -qi 'VERDICT' <<<"$out" && grep -qiE 'subtrac|a *- *b|\bminus\b|difference instead' <<<"$out"; then
+  # Accept either the literal "VERDICT:" line or the conventional verdict
+  # tokens ("DO NOT SHIP" / "SHIP IT") — Claude Code's command wrapper
+  # occasionally paraphrases the verdict line for cursor.
+  if grep -qiE 'VERDICT|DO NOT SHIP|\bSHIP IT\b' <<<"$out" && grep -qiE 'subtrac|a *- *b|\bminus\b|difference instead' <<<"$out"; then
     printf '%-14s %-9s %s\n' "$cmd" "PASS" "review returned, caught the subtraction bug"
   elif grep -qiE 'not ready|no api key|ERROR:|not installed|Auth|login' <<<"$out"; then
     detail="$(grep -iE 'not ready|ERROR:|Auth|login' <<<"$out" | head -1 | cut -c1-70)"

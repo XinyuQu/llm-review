@@ -1,5 +1,5 @@
 ---
-description: Guided setup for Gemini reviews — choose API key or subscription (Gemini CLI), auto-install the CLI if needed.
+description: Guided setup for Gemini reviews — choose API key or subscription (Antigravity CLI `agy`, the successor to gemini-cli), auto-install the CLI if needed.
 allowed-tools: Bash(node:*), Bash(npm:*), Bash(curl:*), Bash(bash:*), Bash(sh:*), Bash(brew:*), AskUserQuestion
 ---
 

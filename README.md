@@ -1,27 +1,49 @@
-# llm-review
+# llm-review — multi-model AI code review for Claude Code & Codex
 
-**Get more LLMs to review your code.**
+**Get a second (or sixth) AI opinion on your code, before you ship.**
 
-`llm-review` is a plugin for AI coding tools (Claude Code, Codex, and others)
-that sends your changes to *other* AI models — Claude, Cursor, DeepSeek, Gemini, Kimi,
-and MiniMax — for an independent, adversarial code review. Run one model
-for a quick second opinion, or the whole **panel** at once for a multi-model
-consensus before you ship.
+`llm-review` is an open-source plugin for AI coding tools (Claude Code and
+Codex today) that runs your git diff past six *other* LLMs — **Claude, Cursor,
+DeepSeek, Gemini 3.5 Flash, Kimi, and MiniMax** — for independent, adversarial
+code review. Run one model for a quick second opinion, or the whole **panel**
+at once for a multi-model consensus verdict before merge.
 
-It's for developers who want a rival model (or six) to pressure-test their code
-without leaving the AI coding workflow they already have.
+Built for developers who want a rival model (or six) to pressure-test their
+code without leaving the AI coding workflow they already have — and without
+paying flagship-only prices. Several of the supported providers (Gemini
+Flash, DeepSeek, Kimi, MiniMax) are meaningfully cheaper per token than
+flagship reviewers, so fanning a diff out across the panel is an affordable
+way to broaden coverage. See the [cost FAQ](#what-does-it-cost-to-run-a-panel-code-review)
+for published rate cards.
 
-> **Status:** ships today as a **Claude Code** plugin. Support for more host
-> tools (Codex, etc.) and more model providers is on the [roadmap](#roadmap).
-
-> **Why other models?** A model reviewing its own work shares its own blind spots
-> and sycophancy bias. A *different* vendor's model has non-overlapping biases, so
-> it catches things the author's model misses. More reviewers, more bugs caught.
+> **Status:** 1.0.0 ships as a **Claude Code** and **Codex** plugin (same repo,
+> two manifests). More host tools and more model providers are on the
+> [roadmap](#roadmap). Last updated 2026-05-19.
 
 This extends the idea behind OpenAI's
 [`codex-plugin-cc`](https://github.com/openai/codex-plugin-cc)
-(`/codex:adversarial-review`) to many model providers — including ones that have
-no CLI of their own.
+(`/codex:adversarial-review`) to many model providers — including ones that
+have no CLI of their own.
+
+## Why use multiple LLMs to review code?
+
+A model that reviews its own work shares its own blind spots and sycophancy
+bias. A *different* vendor's model has non-overlapping biases, so it catches
+things the author's model misses. More reviewers, more bugs caught.
+
+- **Higher recall, fewer false negatives.** Bugs spotted by ≥2 models in the
+  panel are high-confidence findings; bugs flagged by only one are still
+  worth a look. Consensus, not single-model opinion.
+- **Affordable second opinions.** Open-ecosystem providers (Kimi, DeepSeek,
+  MiniMax) and Gemini Flash bill at a fraction of flagship per-token rates
+  like Claude Opus, so fanning a diff out across the panel is an affordable
+  way to broaden coverage rather than a luxury.
+- **Use what you already pay for.** If you have a Claude, Cursor, Gemini, or
+  Kimi subscription, `llm-review` shells out to its official CLI and reuses
+  your existing login — no per-token billing for that provider.
+- **Open-source-friendly providers.** DeepSeek, Kimi, and MiniMax bring
+  strong coding benchmarks at a fraction of US-flagship pricing, so the
+  panel isn't just six tonal variations of GPT.
 
 ## What you get
 
@@ -30,6 +52,7 @@ no CLI of their own.
 - `/llm-review:<provider>-setup` — guided per-provider setup (API key **or** subscription)
 - `/llm-review:status` — live connection status: what actually works right now
 - `/llm-review:setup` — overview of every provider and transport
+- `/llm-review:jobs` — list / inspect background reviews (long reviews can run detached and persist across sessions)
 
 Every review ends with a severity-tagged finding list and a **SHIP / SHIP WITH
 FIXES / DO NOT SHIP** verdict. No praise, no summaries — just what's wrong.
@@ -45,36 +68,49 @@ FIXES / DO NOT SHIP** verdict. No praise, no summaries — just what's wrong.
 
 ## Install
 
-In Claude Code, add the marketplace:
+### Claude Code
+
+Add the marketplace, install, reload, then run setup:
 
 ```bash
 /plugin marketplace add XinyuQu/llm-review
-```
-
-Install the plugin:
-
-```bash
 /plugin install llm-review@llm-review
-```
-
-Reload plugins:
-
-```bash
 /reload-plugins
-```
-
-Then check status and configure a provider:
-
-```bash
 /llm-review:setup
 ```
 
-Prefer to run from a local clone without a marketplace:
+Or run from a local clone without a marketplace:
 
 ```bash
 git clone https://github.com/XinyuQu/llm-review
 claude --plugin-dir ./llm-review
 ```
+
+### Codex
+
+Codex shares the marketplace manifest with Claude Code; only the
+per-plugin manifest differs (`.codex-plugin/plugin.json` vs
+`.claude-plugin/plugin.json`). Install from GitHub:
+
+```bash
+codex plugin marketplace add XinyuQu/llm-review
+```
+
+Or from a local clone:
+
+```bash
+codex plugin marketplace add /path/to/llm-review
+```
+
+Then enable the plugin (in `~/.codex/config.toml`):
+
+```toml
+[plugins."llm-review@llm-review"]
+enabled = true
+```
+
+In an interactive Codex session, ask: *"use the llm-review skill to run a
+panel review of my changes"*. The skill routes intent → engine subcommands.
 
 ## Setup
 
@@ -150,19 +186,23 @@ first (mirrors codex-plugin-cc's user + project layering):
 3. **User** config: `~/.config/llm-review/config.json`
 4. Built-in flagship default
 
+Project config requires explicit trust (mirrors codex-plugin-cc) — set
+`"trustProjectConfig": true` in your user config first, then a project's
+`.llm-review.json` can override the safe keys `transport` and `model`:
+
 ```json
 // .llm-review.json (project root)
-{ "gemini": { "model": "gemini-2.5-flash" }, "deepseek": { "transport": "api" } }
+{ "gemini": { "model": "gemini-3.5-flash" }, "deepseek": { "transport": "api" } }
 ```
 
-| Provider | Default model | Notes |
-| --- | --- | --- |
-| claude | `claude-opus-4-7` | API path; CLI uses your Claude Code default |
-| cursor | `composer-2.5` | CLI-only; pinned via `--model` |
-| deepseek | `deepseek-v4-pro` | API only |
-| gemini | `gemini-2.5-pro` | API path; CLI uses its own default |
-| kimi | `kimi-k2.6` | API path; CLI uses its own default |
-| minimax | `MiniMax-M2.7` | API only |
+| Provider | Default model | Transport | Cost tier | Notes |
+| --- | --- | --- | --- | --- |
+| claude | `claude-opus-4-7` | api / cli | $$$$ | Premium reviewer; strong on architecture-heavy diffs. CLI uses your Claude Code default model. |
+| cursor | `composer-2.5` | cli only | subscription | Editor-tuned reviewer. Pinned via `--model`; no public chat API. |
+| deepseek | `deepseek-v4-pro` | api only | $ | Strong open-ecosystem reasoner at a fraction of US-flagship pricing. |
+| gemini | `gemini-3.5-flash` | api / cli | $ | Fast + long context + strong cost/quality ratio. CLI is `agy` (Antigravity CLI; consumer `gemini-cli` sunset 2026-06-18). |
+| kimi | `kimi-k2.6` | api / cli | $ | Long-context coding model from Moonshot, very aggressive pricing. |
+| minimax | `MiniMax-M2.7` | api only | $ | Cheap, fast Chinese-vendor reviewer for casual second opinions. |
 
 ## How it works
 
@@ -187,13 +227,14 @@ project tree; `.gitignore` blocks `.env*`, key files, and local config.
 ```bash
 tests/engine.sh                 # fast, offline: syntax, provider resolution, config-set
 tests/cc-smoke.sh all           # loads the plugin in real Claude Code, runs the slash commands
+tests/codex-smoke.sh deepseek   # same shape, but for the Codex surface (via `codex exec`)
 tests/provider-loop.sh          # per provider: cli -> api -> panel (connection + mock review)
 ```
 
-`cc-smoke.sh` is the real end-to-end check: it loads the plugin with
-`claude --plugin-dir`, creates a scratch repo with a planted bug, invokes the
-actual `/llm-review:<provider>` slash command headlessly, and asserts a verdict
-came back and caught the bug.
+`cc-smoke.sh` and `codex-smoke.sh` are the real end-to-end checks: they
+load the plugin with `claude --plugin-dir` / `codex plugin marketplace add`,
+create a scratch repo with a planted bug, invoke the actual review command,
+and assert a verdict came back and caught the bug.
 
 ## Known limitations
 
@@ -211,8 +252,6 @@ came back and caught the bug.
 
 ## Roadmap
 
-v0.1 is intentionally minimal: adversarial review + setup.
-
 ### What's next
 
 **More model providers** (the immediate focus):
@@ -223,15 +262,100 @@ v0.1 is intentionally minimal: adversarial review + setup.
 - [ ] Xiaomi MiMo
 - [ ] Zai (Z.ai)
 
-**More host tools** — run the same review panel from Codex and other AI coding
-tools, not only Claude Code.
+**More host tools** — Cursor's plugin surface, Aider, and others. (Claude
+Code and Codex ship in 1.0.0.)
 
 ### Later
 
-Non-adversarial `/review`, background/delegate jobs, a Stop-hook review gate
-(like codex-plugin-cc), evidence/confidence scoring, OpenRouter passthrough.
+Non-adversarial `/review`, a Stop-hook review gate (like codex-plugin-cc),
+evidence/confidence scoring, OpenRouter passthrough, PID-liveness check for
+orphaned background jobs.
 
 Issues and PRs welcome.
+
+## Frequently asked questions
+
+### How is `llm-review` different from `codex-plugin-cc`'s `/codex:adversarial-review`?
+
+`codex-plugin-cc` ships a single command that asks Codex/GPT to adversarially
+review your diff. `llm-review` generalises the same idea to six providers
+(Claude, Cursor, DeepSeek, Gemini, Kimi, MiniMax), adds a `panel` mode that
+runs them in parallel for a consensus verdict, and supports both API keys and
+provider CLIs as transports. Same review prompt shape, much wider model
+coverage.
+
+### What does it cost to run a panel code review?
+
+It depends which models you include. Published API rate cards as of
+May 2026, per 1M tokens:
+
+| Model | Input | Output |
+| --- | --- | --- |
+| Kimi K2.6 (Moonshot) | $0.95 | $4.00 |
+| Gemini 3.5 Flash | $1.50 | $9.00 |
+| Claude Opus 4.7 | $5.00 | $25.00 |
+
+Claude Opus is roughly **3–6× the per-token cost** of Gemini Flash or Kimi,
+so a panel that includes Opus is dominated by Opus pricing, while a panel
+of the cheaper providers (Gemini Flash + Kimi + DeepSeek + MiniMax) stays
+in budget-model territory. If you already have a Claude Code, Cursor,
+Gemini, or Kimi subscription, set that provider's transport to `cli` and
+it costs nothing extra on top. See [Transports & pricing](#transports--pricing).
+
+Sources: [Anthropic API pricing](https://www.anthropic.com/pricing),
+[Google Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing),
+[Moonshot Kimi API pricing](https://platform.moonshot.ai).
+
+### Do I need an API key for every model?
+
+No. Configure only the providers you want. The `panel` command pre-flights
+each one and skips any that aren't set up, so you can start with one or two
+and add more later. Cursor is CLI-only; DeepSeek and MiniMax are API-only;
+the rest support either path.
+
+### Is my code sent to the model providers?
+
+Yes — `llm-review` sends the git diff of your changes (not your whole repo)
+to whichever providers you've enabled. If your code can't leave your machine,
+only configure providers whose data policies you're comfortable with, or use
+CLI transports that ride on subscriptions you already trust.
+
+### What's the cheapest way to run AI code reviews?
+
+Use the CLI transport for any provider you already subscribe to (Claude
+Code, Cursor, Gemini, Kimi) — review calls then ride on your existing
+subscription and cost nothing extra per token. For pure pay-per-token API
+use, the open-ecosystem providers (Kimi, DeepSeek, MiniMax) and Gemini
+Flash are the cheapest panellists; Claude Opus is the expensive one. See
+the [cost FAQ](#what-does-it-cost-to-run-a-panel-code-review) above for
+published rate cards.
+
+### Why review with Gemini 3.5 Flash specifically?
+
+Gemini 3.5 Flash launched on 2026-05-19 at Google I/O — Google's newest,
+fast, 1M-token-context tier. It outperforms Claude Opus 4.7 on agentic
+benchmarks like **MCP Atlas (83.6%)** and **Terminal-Bench 2.1 (76.2%)**,
+while costing $1.50 / $9 per 1M input/output tokens — roughly a third of
+Opus's $5 / $25. Opus still wins **SWE-Bench Pro** (repo-scale code
+edits), so in a mixed panel Flash is a strong fast wide-net reviewer and
+Opus stays useful for diffs that need deeper repository reasoning.
+
+Sources: [Gemini 3.5 launch (Google)](https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-3-5/),
+[Gemini 3.5 Flash model card (DeepMind)](https://deepmind.google/models/model-cards/gemini-3-5-flash/).
+
+### Does it work with Cursor / Aider / other AI coding tools?
+
+Claude Code and Codex ship as supported hosts in 1.0.0 (same repo, two
+manifests). Cursor, Aider, and other host tools are on the
+[roadmap](#roadmap). The core engine is a single zero-dependency Node script,
+so wiring it into any host that can invoke a CLI is straightforward.
+
+### Is `llm-review` open source?
+
+Yes — Apache-2.0 licensed. The whole engine is a single Node script
+(`scripts/llm-review.mjs`) with no `npm install` step and no runtime
+dependencies, so you can read every line that touches your code or your
+keys before installing.
 
 ## License
 

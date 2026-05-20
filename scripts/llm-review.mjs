@@ -17,21 +17,22 @@
 //   --base <ref>          Review changes vs the merge-base of <ref> and HEAD.
 //   --staged              Review only staged changes.
 //   --transport <t>       Force api|cli|auto for this run.
-//   --reasoning           Enable reasoning (Gemini CLI only).
-//   --search              Enable search (Gemini CLI only).
 //   (default scope)       Uncommitted + staged changes vs HEAD.
 
 import { spawn, execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync, mkdirSync, chmodSync, existsSync, accessSync, constants } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, chmodSync, renameSync, existsSync, accessSync, constants } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, delimiter } from 'node:path';
 
 const MAX_DIFF_CHARS = 100_000;
-// Generous: reasoning models on large diffs legitimately need minutes.
-const REQUEST_TIMEOUT_MS = 300_000;
-const CLI_TIMEOUT_MS = 360_000;
-// Higher so reasoning models (deepseek-v4-pro) have room after hidden reasoning.
-const MAX_OUTPUT_TOKENS = 8000;
+// Very generous bounds: large diffs with reasoning models can legitimately run
+// for an hour-plus. We still cap to catch a truly hung CLI rather than leak it
+// forever. The user-facing UX backgrounds long reviews (see /llm-review:jobs).
+const REQUEST_TIMEOUT_MS = 60 * 60 * 1000;      // 1 hour
+const CLI_TIMEOUT_MS = 2 * 60 * 60 * 1000;      // 2 hours
+// Default ceiling for max_tokens on API calls; each provider can raise it via
+// PROVIDERS[name].maxTokens. CLI calls don't use this.
+const MAX_OUTPUT_TOKENS = 16_000;
 const MAX_CLI_OUTPUT_BYTES = 8 * 1024 * 1024;
 
 // --- Provider registry -----------------------------------------------------
@@ -46,6 +47,8 @@ const PROVIDERS = {
     wire: 'openai',
     url: 'https://api.moonshot.ai/v1/chat/completions',
     model: 'kimi-k2.6',
+    // Moonshot kimi-k2 caps max_tokens at 16_384 on the chat-completions wire.
+    maxTokens: 16_384,
     keyEnvs: ['CLAUDE_PLUGIN_OPTION_KIMI_API_KEY', 'MOONSHOT_API_KEY', 'KIMI_API_KEY'],
     modelEnv: 'LLM_REVIEW_KIMI_MODEL',
     keyHelp: 'https://platform.moonshot.ai (Moonshot/Kimi API key)',
@@ -61,6 +64,9 @@ const PROVIDERS = {
     wire: 'openai',
     url: 'https://api.deepseek.com/v1/chat/completions',
     model: 'deepseek-v4-pro',
+    // deepseek chat caps max_tokens at 8_192; reasoner accepts much more for
+    // the hidden reasoning channel but still 8_192 visible output.
+    maxTokens: 8_192,
     keyEnvs: ['CLAUDE_PLUGIN_OPTION_DEEPSEEK_API_KEY', 'DEEPSEEK_API_KEY'],
     modelEnv: 'LLM_REVIEW_DEEPSEEK_MODEL',
     keyHelp: 'https://platform.deepseek.com (DeepSeek API key)',
@@ -71,6 +77,8 @@ const PROVIDERS = {
     wire: 'anthropic',
     url: 'https://api.minimax.io/anthropic/v1/messages',
     model: 'MiniMax-M2.7',
+    // MiniMax M2 on the anthropic-compatible wire accepts up to 32K output.
+    maxTokens: 32_000,
     keyEnvs: ['CLAUDE_PLUGIN_OPTION_MINIMAX_API_KEY', 'MINIMAX_API_KEY'],
     modelEnv: 'LLM_REVIEW_MINIMAX_MODEL',
     keyHelp: 'https://platform.minimax.io (MiniMax API key)',
@@ -80,17 +88,26 @@ const PROVIDERS = {
     label: 'Gemini',
     wire: 'openai', // Google's OpenAI-compatible endpoint
     url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-    // flagship default. NOTE: gemini-2.5-pro returns 429 (limit:0) on FREE AI
-    // Studio keys — free-tier users must override to gemini-2.5-flash via
-    // LLM_REVIEW_GEMINI_MODEL or config. The CLI/subscription path is unaffected.
-    model: 'gemini-2.5-pro',
+    // Flagship default. Google announced 2026-05-19 that Gemini 3.5 Flash is
+    // the new frontier model (beats Gemini 3.1 Pro on agentic + coding
+    // benchmarks, ~4x faster) and is the default everywhere — Gemini app,
+    // AI Mode, Antigravity, Vertex AI. Override via LLM_REVIEW_GEMINI_MODEL
+    // or config if you want to pin a different tier. CLI path (agy) follows
+    // Antigravity's own default, so no --model flag is needed there.
+    model: 'gemini-3.5-flash',
+    // Gemini on the OpenAI-compatible endpoint accepts up to 65_536 output
+    // tokens — give it all the headroom.
+    maxTokens: 65_536,
     keyEnvs: ['CLAUDE_PLUGIN_OPTION_GEMINI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'],
     modelEnv: 'LLM_REVIEW_GEMINI_MODEL',
     keyHelp: 'https://aistudio.google.com/apikey (Gemini API key)',
-    cli: { command: 'gemini', args: ['-p', '__PROMPT__'], stdin: false },
-    cliHelp: 'gemini  (sign in with Google account)',
-    cliInstall: 'npm install -g @google/gemini-cli',
-    cliLogin: 'gemini   (complete the Google sign-in in your browser on first run)',
+    // Antigravity CLI (`agy`) replaces gemini-cli — Google announced the
+    // transition 2026-05-19; consumer gemini-cli stops serving 2026-06-18.
+    // `agy -p "<prompt>"` is the one-shot non-interactive path.
+    cli: { command: 'agy', args: ['-p', '__PROMPT__'], stdin: false },
+    cliHelp: 'agy  (sign in with Google account on first run)',
+    cliInstall: 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    cliLogin: 'agy   (Google sign-in opens in your browser on first run)',
   },
   claude: {
     label: 'Claude (Anthropic)',
@@ -100,6 +117,8 @@ const PROVIDERS = {
     wire: 'anthropic',
     url: 'https://api.anthropic.com/v1/messages',
     model: 'claude-opus-4-7',
+    // Claude Opus 4.7 accepts up to 32K output without extended-thinking mode.
+    maxTokens: 32_000,
     keyEnvs: ['CLAUDE_PLUGIN_OPTION_ANTHROPIC_API_KEY', 'ANTHROPIC_API_KEY'],
     modelEnv: 'LLM_REVIEW_CLAUDE_MODEL',
     keyHelp: 'https://console.anthropic.com (Anthropic API key)',
@@ -251,6 +270,87 @@ function resolveProvider(name, fileCfg, forcedTransport) {
   return { name, ...def, cli, apiKey, model, want, transport, altTransport, hasCli, hasKey, apiCapable };
 }
 
+// --- Jobs (persisted background-review state) ------------------------------
+// Lives per-repo at <repoRoot>/.claude/llm-review-jobs/<id>.json so a review
+// kicked off via Bash(run_in_background: true) can be retrieved later by
+// /llm-review:jobs even from a fresh Claude Code session.
+function repoRoot() {
+  try {
+    return execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+  } catch { return process.cwd(); }
+}
+
+function jobsDir() {
+  const dir = join(repoRoot(), '.claude', 'llm-review-jobs');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function makeJobId(provider) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}-${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}`;
+  // Strip anything non-[a-z0-9] from the provider name so an attacker can't
+  // smuggle path separators into a job id via PROVIDERS[name].
+  const slug = String(provider).toLowerCase().replace(/[^a-z0-9]/g, '') || 'review';
+  // Math.random().toString(36).slice(2,6) can return <4 chars when the random
+  // number has a short base-36 representation (e.g. (0.5).toString(36) ==
+  // "0.i" → slice = "i"). That would fail JOB_ID_RE and crash writeJob. Pad.
+  const rnd = (Math.random().toString(36).slice(2) + '0000').slice(0, 4);
+  return `${stamp}-${slug}-${rnd}`;
+}
+
+// Reject anything that isn't the exact shape `makeJobId` produces. Without
+// this, a positional arg like `../../some-secret` would resolve outside
+// the jobs dir and let readJob/writeJob touch arbitrary files.
+const JOB_ID_RE = /^\d{8}-\d{6}-[a-z0-9]+-[a-z0-9]{4}$/;
+function isValidJobId(id) {
+  return typeof id === 'string' && JOB_ID_RE.test(id);
+}
+
+function writeJob(id, patch) {
+  if (!isValidJobId(id)) throw new Error(`invalid job id: ${id}`);
+  const file = join(jobsDir(), `${id}.json`);
+  let cur = {};
+  if (existsSync(file)) {
+    try { cur = JSON.parse(readFileSync(file, 'utf8')); } catch { /* overwrite */ }
+  }
+  const next = { ...cur, ...patch, id };
+  // Atomic write: temp file + rename. Without this, a concurrent reader
+  // (`/llm-review:jobs`) can observe a truncated JSON payload mid-write and
+  // silently drop the job from listings.
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+  renameSync(tmp, file);
+  return next;
+}
+
+function readJob(id) {
+  if (!isValidJobId(id)) return null;
+  const file = join(jobsDir(), `${id}.json`);
+  if (!existsSync(file)) return null;
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function listJobs() {
+  const dir = jobsDir();
+  if (!existsSync(dir)) return [];
+  const files = readdirSync(dir).filter((f) => f.endsWith('.json'));
+  const jobs = files.map((f) => {
+    try { return JSON.parse(readFileSync(join(dir, f), 'utf8')); }
+    catch { return null; }
+  }).filter(Boolean);
+  // Active jobs first; within each bucket, most recent timestamp first.
+  return jobs.sort((a, b) => {
+    const aActive = a.status === 'running' || a.status === 'queued';
+    const bActive = b.status === 'running' || b.status === 'queued';
+    if (aActive !== bActive) return aActive ? -1 : 1;
+    const aT = a.finished_at || a.started_at || '';
+    const bT = b.finished_at || b.started_at || '';
+    return bT.localeCompare(aT);
+  });
+}
+
 // --- Git diff --------------------------------------------------------------
 function getDiff({ base, staged }) {
   if (base && base.startsWith('-')) {
@@ -347,7 +447,7 @@ async function callOpenAIWire(p, system, user) {
     { authorization: `Bearer ${p.apiKey}` },
     {
       model: p.model,
-      max_tokens: MAX_OUTPUT_TOKENS,
+      max_tokens: p.maxTokens || MAX_OUTPUT_TOKENS,
       messages: [
         { role: 'system', content: system },
         { role: 'user', content: user },
@@ -364,7 +464,7 @@ async function callAnthropicWire(p, system, user) {
   const data = await postJSON(
     p.url,
     { 'x-api-key': p.apiKey, 'anthropic-version': '2023-06-01' },
-    { model: p.model, max_tokens: MAX_OUTPUT_TOKENS, system, messages: [{ role: 'user', content: user }] },
+    { model: p.model, max_tokens: p.maxTokens || MAX_OUTPUT_TOKENS, system, messages: [{ role: 'user', content: user }] },
   );
   const block = Array.isArray(data?.content)
     ? data.content.find((b) => b.type === 'text') || data.content[0]
@@ -394,11 +494,6 @@ function runCli(p, system, user, timeoutMs = CLI_TIMEOUT_MS, opts = {}) {
     // Pin the resolved model for CLIs that support it (e.g. cursor-agent).
     // CLIs without a modelFlag keep their own default (the user's subscription).
     if (p.cli.modelFlag && p.model) args.push(p.cli.modelFlag, p.model);
-
-    if (p.name === 'gemini') {
-      if (opts.reasoning) args.push('--reasoning');
-      if (opts.search) args.push('--search');
-    }
 
     const child = spawn(p.cli.command, args, { stdio: ['pipe', 'pipe', 'pipe'] });
     child.stdout.setEncoding('utf8'); // StringDecoder: no mojibake on chunk splits
@@ -501,7 +596,7 @@ function doctor() {
 }
 
 function parseArgs(argv) {
-  const o = { all: false, staged: false, base: '', provider: '', transport: '', reasoning: false, search: false };
+  const o = { all: false, staged: false, base: '', provider: '', transport: '', reasoning: false, search: false, jobId: '', background: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--all') o.all = true;
@@ -513,8 +608,8 @@ function parseArgs(argv) {
     }
     else if (a === '--provider') o.provider = argv[++i] || '';
     else if (a === '--transport') o.transport = argv[++i] || '';
-    else if (a === '--reasoning') o.reasoning = true;
-    else if (a === '--search') o.search = true;
+    else if (a === '--job-id') o.jobId = argv[++i] || '';
+    else if (a === '--background') o.background = true;
   }
   return o;
 }
@@ -529,6 +624,94 @@ async function runReview(argv) {
     process.exit(2);
   }
 
+  // Job persistence. --background generates an id; --job-id uses a caller-supplied one.
+  // No flag = ephemeral foreground run (no job file). When a job id is in play we
+  // tee all stdout writes into the job record so /llm-review:jobs can replay it
+  // from any future Claude Code session.
+  const jobId = opts.jobId || (opts.background ? makeJobId(opts.all ? 'panel' : opts.provider) : '');
+  const jobStart = Date.now();
+  const baseMeta = jobId ? {
+    provider: opts.all ? 'panel' : opts.provider,
+    mode: opts.all ? 'panel' : 'single',
+    status: 'running',
+    started_at: new Date(jobStart).toISOString(),
+    finished_at: null,
+    elapsed_ms: null,
+    args: argv,
+    pid: process.pid,
+    output: '',
+    error: null,
+  } : null;
+  let captured = '';
+  let origWrite = null;
+  if (baseMeta) {
+    writeJob(jobId, baseMeta);
+    origWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk, ...rest) => {
+      captured += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8');
+      return origWrite(chunk, ...rest);
+    };
+    // Header so anyone tailing stdout (e.g. Claude Code BashOutput) sees the id.
+    process.stdout.write(`JOB ${jobId}  (track with /llm-review:jobs ${jobId})\n\n`);
+    // Safety net: if runReviewBody calls process.exit(2) (e.g. "no providers
+    // ready") the try/finally below is skipped, so finalize from the exit hook.
+    process.on('exit', (code) => {
+      try {
+        const cur = readJob(jobId);
+        if (cur && cur.status === 'running') {
+          writeJob(jobId, {
+            ...cur,
+            status: code === 0 ? 'completed' : 'failed',
+            finished_at: new Date().toISOString(),
+            elapsed_ms: Date.now() - jobStart,
+            output: captured,
+            error: code === 0 ? null : `process exited with code ${code}`,
+          });
+        }
+      } catch { /* best-effort */ }
+    });
+  }
+  // Periodically flush captured stdout to the job file so `/llm-review:jobs <id>`
+  // shows partial progress while the review is still running. Only patch
+  // `output` — if we spread baseMeta in here, a timer tick scheduled before
+  // `clearInterval` runs could overwrite a just-set `status: 'completed'`
+  // back to `'running'`.
+  const flushTimer = jobId ? setInterval(() => {
+    try { writeJob(jobId, { output: captured }); } catch { /* best-effort */ }
+  }, 5_000) : null;
+  if (flushTimer?.unref) flushTimer.unref();
+
+  try {
+    await runReviewBody(opts, fileCfg, forced);
+    if (jobId) {
+      writeJob(jobId, {
+        ...baseMeta,
+        status: 'completed',
+        finished_at: new Date().toISOString(),
+        elapsed_ms: Date.now() - jobStart,
+        output: captured,
+      });
+    }
+  } catch (e) {
+    if (jobId) {
+      writeJob(jobId, {
+        ...baseMeta,
+        status: 'failed',
+        finished_at: new Date().toISOString(),
+        elapsed_ms: Date.now() - jobStart,
+        error: e?.message || String(e),
+        output: captured,
+      });
+    }
+    throw e;
+  } finally {
+    if (flushTimer) clearInterval(flushTimer);
+    if (origWrite) process.stdout.write = origWrite;
+  }
+}
+
+async function runReviewBody(opts, fileCfg, forced) {
+
   const announce = [];
   let targets;
   if (opts.all) {
@@ -536,8 +719,7 @@ async function runReview(argv) {
       .map((n) => resolveProvider(n, fileCfg, forced))
       .filter((p) => p.transport);
     if (resolved.length === 0) {
-      process.stderr.write('No providers configured. Run /llm-review:<provider>-setup first.\n');
-      process.exit(2);
+      throw new Error('No providers configured. Run /llm-review:<provider>-setup first.');
     }
     // Pre-flight: only invoke LLMs verified to work in this local setup.
     const probes = await mapLimit(resolved, 3, (p) => probe(p));
@@ -558,18 +740,16 @@ async function runReview(argv) {
   } else {
     const p = resolveProvider(opts.provider, fileCfg, forced);
     if (!p) {
-      process.stderr.write(`Unknown provider "${opts.provider}". Known: ${Object.keys(PROVIDERS).join(', ')}\n`);
-      process.exit(2);
+      throw new Error(`Unknown provider "${opts.provider}". Known: ${Object.keys(PROVIDERS).join(', ')}`);
     }
     if (!p.transport) {
       const how = [];
       if (p.keyEnvs.length) how.push(`provide an API key (${p.keyEnvs.join(', ')})`);
       if (p.cli) how.push(`install+login the "${p.cli.command}" CLI`);
-      process.stderr.write(
-        `Provider "${opts.provider}" is not ready (transport=${p.want}).\n` +
-        `${how.join(' or ')} — or run the setup command.\n`,
+      throw new Error(
+        `Provider "${opts.provider}" is not ready (transport=${p.want}). ` +
+        `${how.join(' or ')} — or run the setup command.`,
       );
-      process.exit(2);
     }
     targets = [p];
   }
@@ -800,6 +980,72 @@ async function cmdStatus(argv) {
   process.stdout.write(L.join('\n') + '\n');
 }
 
+// --- Jobs subcommand -------------------------------------------------------
+function fmtElapsed(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  const rs = s % 60;
+  return rs ? `${m}m${String(rs).padStart(2, '0')}s` : `${m}m`;
+}
+
+function cmdJobs(argv) {
+  const asJson = argv.includes('--json');
+  const showAll = argv.includes('--all');
+  const positional = argv.filter((a) => !a.startsWith('--'));
+  // /llm-review:jobs <id> — show a single job's full output.
+  if (positional.length) {
+    const job = readJob(positional[0]);
+    if (!job) {
+      process.stderr.write(`No job with id "${positional[0]}". Run /llm-review:jobs to list.\n`);
+      process.exit(2);
+    }
+    if (asJson) { process.stdout.write(JSON.stringify(job, null, 2) + '\n'); return; }
+    const L = [`# llm-review job ${job.id}`];
+    L.push(`status:   ${job.status}`);
+    L.push(`provider: ${job.provider}    mode: ${job.mode || 'single'}`);
+    if (job.started_at) L.push(`started:  ${job.started_at}`);
+    if (job.finished_at) L.push(`finished: ${job.finished_at}`);
+    if (job.elapsed_ms != null) L.push(`elapsed:  ${fmtElapsed(job.elapsed_ms)}`);
+    L.push('');
+    if (job.status === 'completed') {
+      L.push(job.output?.trim() || '(no output captured)');
+    } else if (job.status === 'failed') {
+      L.push(`FAILED: ${job.error || 'unknown error'}`);
+      if (job.output) { L.push('', '--- partial output ---', job.output.trim()); }
+    } else {
+      const age = job.started_at ? Math.floor((Date.now() - new Date(job.started_at).getTime()) / 1000) : 0;
+      L.push(`(still ${job.status} after ${fmtElapsed(age * 1000)} — re-run /llm-review:jobs ${job.id} later)`);
+      if (job.output) { L.push('', '--- partial output so far ---', job.output.trim()); }
+    }
+    process.stdout.write(L.join('\n') + '\n');
+    return;
+  }
+  // /llm-review:jobs — list jobs in this repo.
+  const jobs = listJobs();
+  const visible = showAll ? jobs : jobs.slice(0, 10);
+  if (asJson) { process.stdout.write(JSON.stringify(visible, null, 2) + '\n'); return; }
+  if (jobs.length === 0) {
+    process.stdout.write('No llm-review jobs yet for this repo.\nRun /llm-review:<provider> to start one.\n');
+    return;
+  }
+  const L = ['# llm-review jobs (this repo)', ''];
+  L.push(['ID'.padEnd(30), 'STATUS'.padEnd(10), 'PROVIDER'.padEnd(9), 'ELAPSED'.padEnd(8), 'STARTED'].join('  '));
+  for (const j of visible) {
+    const elapsed = j.elapsed_ms != null
+      ? fmtElapsed(j.elapsed_ms)
+      : (j.status === 'running' && j.started_at)
+        ? fmtElapsed(Date.now() - new Date(j.started_at).getTime()) + '+'
+        : '—';
+    const started = (j.started_at || '').replace('T', ' ').slice(0, 19);
+    L.push([j.id.padEnd(30), j.status.padEnd(10), (j.provider || '—').padEnd(9), elapsed.padEnd(8), started].join('  '));
+  }
+  if (jobs.length > visible.length) L.push('', `(${jobs.length - visible.length} older — pass --all to show all)`);
+  L.push('', 'Show one with: /llm-review:jobs <id>');
+  process.stdout.write(L.join('\n') + '\n');
+}
+
 // --- Entrypoint ------------------------------------------------------------
 const [cmd, ...rest] = process.argv.slice(2);
 (async () => {
@@ -809,8 +1055,9 @@ const [cmd, ...rest] = process.argv.slice(2);
     else if (cmd === 'setup') cmdSetup(rest);
     else if (cmd === 'config-set') cmdConfigSet(rest);
     else if (cmd === 'review') await runReview(rest);
+    else if (cmd === 'jobs') cmdJobs(rest);
     else {
-      process.stderr.write('Usage: llm-review.mjs <doctor|status|setup|config-set|review> [options]\n');
+      process.stderr.write('Usage: llm-review.mjs <doctor|status|setup|config-set|review|jobs> [options]\n');
       process.exit(2);
     }
   } catch (e) {
