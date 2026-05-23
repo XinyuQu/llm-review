@@ -14,6 +14,7 @@ the raw string into a shell line):
 
 - first bare word not starting with `-` → base git ref, pass as `--base <ref>`
 - `--staged` → review staged changes only
+- `--diff-only` → restrict CLI reviewers to the diff (they otherwise read repo files read-only for context; API reviewers always see only the diff), pass as `--diff-only`
 - `--wait` → execution mode (don't pass to engine; foreground)
 - `--background` → execution mode (don't pass to engine; background)
 
@@ -34,7 +35,7 @@ latency, often many minutes on a real diff. Default to background.
 Run synchronously:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --all [--base <ref>] [--staged]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --all [--base <ref>] [--staged] [--diff-only]
 ```
 
 The script first **pre-flights** every configured provider and only invokes the
@@ -75,7 +76,7 @@ beyond grouping and de-duplicating what the panel said.
 Launch with `Bash(run_in_background: true)`:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --all --background [--base <ref>] [--staged]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --all --background [--base <ref>] [--staged] [--diff-only]
 ```
 
 Do **not** call `BashOutput` and do **not** wait for completion in this turn.

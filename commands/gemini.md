@@ -13,6 +13,7 @@ the raw string into a shell line):
 
 - first bare word not starting with `-` → base git ref, pass as `--base <ref>`
 - `--staged` → review staged changes only
+- `--diff-only` → restrict the reviewer to the diff (don't let it read other repo files), pass as `--diff-only`
 - `--wait` → execution mode (don't pass to engine; foreground)
 - `--background` → execution mode (don't pass to engine; background)
 
@@ -38,7 +39,7 @@ background so the Claude Code session is not blocked.
 Run synchronously:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --provider gemini [--base <ref>] [--staged]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --provider gemini [--base <ref>] [--staged] [--diff-only]
 ```
 
 Then present Gemini's review to the user **verbatim** — do not soften,
@@ -51,7 +52,7 @@ key or no changes), relay the error and point the user to `/llm-review:setup`.
 Launch with `Bash(run_in_background: true)`:
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --provider gemini --background [--base <ref>] [--staged]
+node "${CLAUDE_PLUGIN_ROOT}/scripts/llm-review.mjs" review --provider gemini --background [--base <ref>] [--staged] [--diff-only]
 ```
 
 Do **not** call `BashOutput` and do **not** wait for completion in this turn.

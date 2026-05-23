@@ -1,6 +1,6 @@
 {
   "name": "llm-review",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Vendor-neutral adversarial code review from Claude, Cursor, DeepSeek, Gemini, Kimi, and MiniMax — via API key or each tool's own CLI subscription.",
   "author": { "name": "Xinyu Qu" },
   "homepage": "https://github.com/XinyuQu/llm-review",

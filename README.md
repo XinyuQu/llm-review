@@ -315,10 +315,28 @@ the rest support either path.
 
 ### Is my code sent to the model providers?
 
-Yes — `llm-review` sends the git diff of your changes (not your whole repo)
-to whichever providers you've enabled. If your code can't leave your machine,
-only configure providers whose data policies you're comfortable with, or use
-CLI transports that ride on subscriptions you already trust.
+Yes — `llm-review` always sends the git diff of your changes to whichever
+providers you've enabled. **CLI-transport reviewers** (Claude, Cursor, Kimi,
+Gemini via their local agents) additionally read the rest of the repo by
+default, so they can open related files — definitions, callers, config, tests —
+to judge a change in context; whatever they read can be sent to that provider.
+**API-transport reviewers** (DeepSeek, MiniMax, and any provider you run via
+API key) only ever see the diff, since an HTTP call can't read your filesystem.
+
+A note on "read-only": the reviewers are *instructed* to only read, and run in
+their non-interactive headless modes. Only **Cursor** is launched with a flag
+that hard-enforces it (`--mode ask`); for Claude, Kimi, and Gemini the read-only
+property relies on the CLI's headless default not granting write/exec tools, not
+on a sandbox this plugin imposes. Treat the explore default as "trusted local
+agents reading your repo," not as OS-enforced confinement.
+
+Pass `--diff-only` for minimal exposure: every reviewer then sees only the
+diff, and CLI reviewers are launched from an empty throwaway git repo (not your
+repo) so a well-behaved CLI has nothing local to read. This is a best-effort
+boundary that relies on the CLI honoring its working directory, not OS-level
+sandboxing. If your code can't leave your machine, also only
+configure providers whose data policies you're comfortable with, or use CLI
+transports that ride on subscriptions you already trust.
 
 ### What's the cheapest way to run AI code reviews?
 
