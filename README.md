@@ -1,3 +1,5 @@
+
+
 # llm-review — multi-model AI code review for Claude Code & Codex
 
 **Get a second (or sixth) AI opinion on your code, before you ship.**
@@ -59,7 +61,7 @@ FIXES / DO NOT SHIP** verdict. No praise, no summaries — just what's wrong.
 
 ## Requirements
 
-- A plugin-capable **AI coding tool** — **Claude Code** today; Codex and others on the [roadmap](#roadmap)
+- A plugin-capable **AI coding tool** — **Claude Code** and **Codex** today; others on the [roadmap](#roadmap)
 - **Node.js 18+** (uses built-in `fetch`; no `npm install`, zero dependencies)
 - **git**
 - For each provider you want: **either** an API key **or** its official CLI
